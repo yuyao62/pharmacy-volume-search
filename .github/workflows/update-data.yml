@@ -1,0 +1,36 @@
+name: Update nationwide pharmacy data
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '15 2 * * 1'
+permissions:
+  contents: write
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and validate official CSV
+        run: |
+          curl --fail --location --retry 3 --max-time 180 'https://info.nhi.gov.tw/api/iode0000s01/Dataset?rId=A21030000I-E3001N-001' -o incoming.csv
+          python - <<'PY'
+          import csv, pathlib, io
+          raw = pathlib.Path('incoming.csv').read_bytes()
+          try:
+              s = raw.decode('utf-8-sig')
+          except UnicodeDecodeError:
+              s = raw.decode('cp950')
+          rows = csv.DictReader(io.StringIO(s))
+          required = {'年度季別','縣市別','醫事機構名稱','醫事機構代碼','統計期間藥局申報調劑人次'}
+          assert required <= set(rows.fieldnames or []), rows.fieldnames
+          records = list(rows)
+          assert len(records) > 100 and len({r['縣市別'] for r in records}) > 10
+          pathlib.Path('data.csv').write_text(s, encoding='utf-8')
+          PY
+          rm incoming.csv
+      - name: Commit updated data
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add data.csv
+          git diff --cached --quiet || (git commit -m 'Refresh official nationwide data' && git push)
