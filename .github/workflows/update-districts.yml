@@ -1,0 +1,37 @@
+name: Update pharmacy districts
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 2 * * 2'
+permissions:
+  contents: write
+jobs:
+  districts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl -fL --retry 3 --max-time 180 'https://info.nhi.gov.tw/api/iode0000s01/Dataset?rId=A21030000I-D21005-001' -o pharmacies.csv
+          python - <<'PY'
+          import csv, json, re, io, pathlib
+          raw=pathlib.Path('pharmacies.csv').read_bytes()
+          try:
+              s=raw.decode('utf-8-sig')
+          except UnicodeDecodeError:
+              s=raw.decode('cp950')
+          rows=csv.DictReader(io.StringIO(s))
+          assert {'醫事機構代碼','地址'} <= set(rows.fieldnames or []), rows.fieldnames
+          result={}
+          for r in rows:
+              addr=re.sub(r'^[0-9０-９\s]+','',r['地址'].strip()).replace('台','臺')
+              m=re.match(r'(.{2,3}[縣市])(.{1,4}?[鄉鎮市區])',addr)
+              if m:
+                  result[r['醫事機構代碼'].strip()]=[m[1],m[2]]
+          assert len(result)>4000, len(result)
+          pathlib.Path('districts.json').write_text(json.dumps(result,ensure_ascii=False),encoding='utf-8')
+          PY
+          rm pharmacies.csv
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add districts.json
+          git diff --cached --quiet || (git commit -m 'Refresh district lookup' && git push)
